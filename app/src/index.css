@@ -245,3 +245,32 @@ textarea {
     stroke-dashoffset: 0;
   }
 }
+
+/* ---------- Landing page ---------- */
+
+.landing .reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.8s var(--ease-out-soft), transform 0.8s var(--ease-out-soft);
+  transition-delay: var(--d, 0ms);
+}
+.landing .reveal[data-shown] {
+  opacity: 1;
+  transform: none;
+}
+.landing-grid {
+  background-image: linear-gradient(rgba(25, 25, 39, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(25, 25, 39, 0.045) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 70% 60% at 60% 30%, black 20%, transparent 75%);
+}
+.landing-float {
+  animation: landing-float 6s var(--ease-in-out-soft) infinite alternate;
+}
+.landing-float-slow {
+  animation: landing-float 8s var(--ease-in-out-soft) infinite alternate-reverse;
+}
+@keyframes landing-float {
+  from { transform: translateY(0); }
+  to { transform: translateY(-10px); }
+}

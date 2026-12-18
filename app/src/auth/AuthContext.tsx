@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
-import type { Profile, Role } from '../lib/types'
+import { spaceOf, wrongSpaceMessage, type Space } from '../lib/spaces'
+import type { Profile } from '../lib/types'
 
 interface AuthState {
   session: Session | null
@@ -10,7 +11,7 @@ interface AuthState {
   /** True after the user opened a password-reset link; the app asks for a new password. */
   recovering: boolean
   endRecovery: () => void
-  /** Set when someone logs in on the wrong tab (e.g. a student account on "Admin"). */
+  /** Set when someone logs in on the wrong tab (e.g. an institution account on "Individual"). */
   loginError: string | null
   clearLoginError: () => void
   refreshProfile: () => Promise<void>
@@ -18,21 +19,20 @@ interface AuthState {
 
 const AuthContext = createContext<AuthState | undefined>(undefined)
 
-const EXPECTED_KEY = 'dh-expected-role'
-const ROLE_NAME: Record<Role, string> = { student: 'student', instructor: 'instructor', admin: 'admin' }
+const EXPECTED_KEY = 'dh-expected-space'
 
-/** The login screen records which role tab was used, so the account can be checked against it. */
-export function expectRole(role: Role) {
+/** The login screen records which tab was used, so the account can be checked against it. */
+export function expectSpace(space: Space) {
   try {
-    sessionStorage.setItem(EXPECTED_KEY, role)
+    sessionStorage.setItem(EXPECTED_KEY, space)
   } catch {
     // storage blocked: skip the check
   }
 }
 
-function readExpected(): Role | null {
+function readExpected(): Space | null {
   try {
-    return sessionStorage.getItem(EXPECTED_KEY) as Role | null
+    return sessionStorage.getItem(EXPECTED_KEY) as Space | null
   } catch {
     return null
   }
@@ -82,9 +82,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (currentUser.current !== userId) return // signed out or switched while loading
     const next = (data as Profile) ?? null
     const expected = readExpected()
-    if (next && expected && next.role !== expected) {
-      const article = next.role === 'student' ? 'a' : 'an'
-      setLoginError(`This is ${article} ${ROLE_NAME[next.role]} account. Choose "${next.role[0].toUpperCase()}${next.role.slice(1)}" above to log in.`)
+    if (next && expected && spaceOf(next) !== expected) {
+      setLoginError(wrongSpaceMessage(next))
       setProfile(null)
       currentUser.current = undefined
       clearExpected()

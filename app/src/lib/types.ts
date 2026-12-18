@@ -1,4 +1,4 @@
-export type Role = 'student' | 'instructor' | 'admin'
+export type Role = 'student' | 'instructor' | 'institution_admin' | 'admin'
 export type AccountStatus = 'active' | 'pending' | 'rejected'
 export type ProgressStatus = 'pending' | 'in_progress' | 'completed'
 
@@ -9,6 +9,16 @@ export interface Profile {
   role: Role
   status: AccountStatus
   created_at?: string
+  /** Set for accounts that belong to an institution; null for individual teachers and students. */
+  institution_id?: string | null
+}
+
+export interface Institution {
+  id: string
+  name: string
+  code: string
+  status: AccountStatus
+  created_at: string
 }
 
 export interface Course {
@@ -18,6 +28,60 @@ export interface Course {
   course_code: string
   enrollment_code: string
   archived: boolean
+  /** Shown on the instructor's public page. */
+  description: string
+  schedule: string
+  show_on_page: boolean
+}
+
+export type PageAccent = 'violet' | 'teal' | 'orange' | 'blue'
+
+/** An instructor's own page settings (the teacher_pages row). */
+export interface TeacherPageRow {
+  instructor_id: string
+  slug: string
+  title: string
+  headline: string
+  bio: string
+  office_hours: string
+  contact_email: string
+  show_email: boolean
+  accent: PageAccent
+  published: boolean
+}
+
+/** What get_teacher_page() returns: only the public parts of a page. */
+export interface PublicTeacherPage {
+  slug: string
+  name: string
+  /** The teacher's institution, or '' for an individual teacher. */
+  institution: string
+  title: string
+  headline: string
+  bio: string
+  office_hours: string
+  contact_email: string
+  accent: PageAccent
+  courses: PublicCourse[]
+}
+
+export interface PublicCourse {
+  id: string
+  name: string
+  course_code: string
+  description: string
+  schedule: string
+  /** The signed-in student's standing; null when logged out or not joined. */
+  my_status: 'enrolled' | 'pending' | 'approved' | 'declined' | null
+}
+
+export interface JoinRequest {
+  id: string
+  course_id: string
+  student_id: string
+  status: 'pending' | 'approved' | 'declined'
+  created_at: string
+  decided_at: string | null
 }
 
 export type SubmissionType = 'file' | 'link' | 'file_and_link'

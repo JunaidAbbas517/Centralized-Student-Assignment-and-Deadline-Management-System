@@ -4,6 +4,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import AssignmentTable from '../components/AssignmentTable'
 import DeadlineRibbon from '../components/DeadlineRibbon'
+import ExcelReports from '../components/ExcelReports'
+import TeacherToday from '../components/TeacherToday'
 import {
   btn, btnGhost, Card, CourseDot, courseTheme, ErrorText, firstName, label, SectionTitle, Segmented,
 } from '../components/ui'
@@ -378,9 +380,9 @@ function InstructorDashboard() {
     <div>
       <Toolbar>
         <SearchBox value={query} onChange={setQuery} />
-        <Link to="/courses" className={btn}><Plus size={16} /> New course</Link>
       </Toolbar>
       <ErrorText message={error} />
+      <TeacherToday courses={courses} assignments={assignments} classWork={classWork} />
 
       <Card className="rise mb-6 !p-0 overflow-hidden" style={{ ['--i' as string]: 1 }}>
         <div className="grid gap-6 p-7 pb-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
@@ -407,6 +409,8 @@ function InstructorDashboard() {
           <DeadlineRibbon assignments={assignments} changed={changed} />
         </div>
       </Card>
+
+      <div className="relative z-20 mb-6"><ExcelReports courses={courses} /></div>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <Card className="rise !p-0 self-start" style={{ ['--i' as string]: 2 }}>

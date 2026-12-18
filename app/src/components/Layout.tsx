@@ -1,13 +1,22 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
-  Bell, BookOpen, CalendarDays, FileText, History, LayoutGrid, LogOut, ShieldCheck, Users, type LucideIcon,
+  Bell, BookOpen, Building2, CalendarDays, FileText, Globe, History, LayoutGrid, LogOut, ShieldCheck, Users, type LucideIcon,
 } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
+import { roleLabel } from '../lib/spaces'
 import { supabase } from '../lib/supabase'
 import { BrandMark, label, registerCourses } from './ui'
 
-interface Item { to: string; label: string; icon: LucideIcon; end?: boolean; studentOnly?: boolean; badge?: 'unread' | 'pending' }
+interface Item {
+  to: string
+  label: string
+  icon: LucideIcon
+  end?: boolean
+  studentOnly?: boolean
+  instructorOnly?: boolean
+  badge?: 'unread' | 'pending' | 'requests' | 'institutions'
+}
 
 const ITEMS: Item[] = [
   { to: '/', label: 'Dashboard', icon: LayoutGrid, end: true },
@@ -16,12 +25,20 @@ const ITEMS: Item[] = [
   { to: '/assignments', label: 'Assignments', icon: FileText },
   { to: '/notifications', label: 'Notifications', icon: Bell, studentOnly: true, badge: 'unread' },
   { to: '/history', label: 'Deadline history', icon: History },
+  { to: '/my-page', label: 'My page', icon: Globe, instructorOnly: true, badge: 'requests' },
 ]
 
 const ADMIN_ITEMS: Item[] = [
   { to: '/', label: 'Overview', icon: LayoutGrid, end: true },
-  { to: '/instructors', label: 'Verify instructors', icon: ShieldCheck, badge: 'pending' },
+  { to: '/institutions', label: 'Institutions', icon: Building2, badge: 'institutions' },
+  { to: '/instructors', label: 'Verify teachers', icon: ShieldCheck, badge: 'pending' },
   { to: '/users', label: 'All users', icon: Users },
+]
+
+const INSTITUTION_ITEMS: Item[] = [
+  { to: '/', label: 'Overview', icon: LayoutGrid, end: true },
+  { to: '/teachers', label: 'Verify teachers', icon: ShieldCheck, badge: 'pending' },
+  { to: '/people', label: 'Teachers and students', icon: Users },
 ]
 
 function initials(name: string): string {
@@ -48,10 +65,14 @@ export default function Layout() {
   const [unread, setUnread] = useState(0)
   const [courseCount, setCourseCount] = useState(0)
   const [pendingCount, setPendingCount] = useState(0)
+  const [institutionCount, setInstitutionCount] = useState(0)
+  const [institutionName, setInstitutionName] = useState('')
   // Course colours are fixed here, before any page renders, so they match everywhere.
   const [ready, setReady] = useState(false)
   const isStudent = profile?.role === 'student'
-  const isAdmin = profile?.role === 'admin'
+  const isPlatformAdmin = profile?.role === 'admin'
+  const isInstitutionAdmin = profile?.role === 'institution_admin'
+  const isAdmin = isPlatformAdmin || isInstitutionAdmin
 
   useEffect(() => {
     if (!session) return
@@ -64,13 +85,23 @@ export default function Layout() {
         await supabase.rpc('generate_my_reminders')
       }
       if (isAdmin) {
-        const p = await supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'instructor').eq('status', 'pending')
+        // The platform admin verifies individual teachers; an institution admin verifies their own institution's.
+        let q = supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'instructor').eq('status', 'pending')
+        q = isPlatformAdmin ? q.is('institution_id', null) : q.eq('institution_id', profile?.institution_id ?? '00000000-0000-0000-0000-000000000000')
+        const p = await q
+        const i = isPlatformAdmin
+          ? await supabase.from('institutions').select('id', { count: 'exact', head: true }).eq('status', 'pending')
+          : await supabase.from('institutions').select('name').maybeSingle()
         if (cancelled) return
         setPendingCount(p.count ?? 0)
+        if (isPlatformAdmin) setInstitutionCount(i.count ?? 0)
+        else setInstitutionName((i.data as { name: string } | null)?.name ?? '')
         setReady(true)
         return
       }
-      const n = await supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('is_read', false)
+      const n = isStudent
+        ? await supabase.from('notifications').select('id', { count: 'exact', head: true }).eq('is_read', false)
+        : await supabase.from('join_requests').select('id', { count: 'exact', head: true }).eq('status', 'pending')
       const c = await supabase.from('courses').select('id, course_code')
       if (cancelled) return
       setUnread(n.count ?? 0)
@@ -83,33 +114,42 @@ export default function Layout() {
     const timer = setInterval(load, 30000)
     window.addEventListener('notifications-changed', load)
     window.addEventListener('admin-changed', load)
+    window.addEventListener('requests-changed', load)
     return () => {
       cancelled = true
       clearInterval(timer)
       window.removeEventListener('notifications-changed', load)
       window.removeEventListener('admin-changed', load)
+      window.removeEventListener('requests-changed', load)
     }
-  }, [session, isStudent, isAdmin])
+  }, [session, isStudent, isAdmin, isPlatformAdmin])
 
-  const items = isAdmin ? ADMIN_ITEMS : ITEMS.filter((i) => !i.studentOnly || isStudent)
-  const badgeFor = (i: Item) => (i.badge === 'unread' ? unread : i.badge === 'pending' ? pendingCount : 0)
+  const items = isPlatformAdmin
+    ? ADMIN_ITEMS
+    : isInstitutionAdmin
+      ? INSTITUTION_ITEMS
+    : ITEMS.filter((i) => (!i.studentOnly || isStudent) && (!i.instructorOnly || profile?.role === 'instructor'))
+  // `unread` holds unread notifications for students and pending join requests for instructors.
+  const badgeFor = (i: Item) =>
+    i.badge === 'unread' || i.badge === 'requests' ? unread : i.badge === 'pending' ? pendingCount : i.badge === 'institutions' ? institutionCount : 0
   const name = profile?.full_name || profile?.email || ''
-  const roleLabel = isAdmin ? 'Admin' : isStudent ? 'Student' : 'Instructor'
+  const role = profile ? roleLabel(profile) : ''
+  const workspace = isPlatformAdmin ? 'Platform admin' : isInstitutionAdmin ? institutionName || 'Institution admin' : `${role} workspace`
 
   return (
-    <div className="min-h-screen text-slate-900 md:flex">
+    <div className="min-h-screen text-slate-900 xl:flex">
       <Environment />
       <a href="#main" className="skip-link" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}>
         Skip to content
       </a>
 
-      {/* Desktop sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200/70 bg-white/55 px-4 py-5 backdrop-blur-xl md:sticky md:top-0 md:flex md:h-screen">
+      {/* Desktop sidebar: only from 1280px, so pages get the full width on tablets and small laptops. */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200/70 bg-white/55 px-4 py-5 backdrop-blur-xl xl:sticky xl:top-0 xl:flex xl:h-screen">
         <div className="flex items-center gap-3 px-2">
           <BrandMark />
           <div>
             <div className="font-display text-[17px] font-semibold leading-tight tracking-tight">DeadlineHub</div>
-            <div className="text-xs text-slate-500">{roleLabel} workspace</div>
+            <div className="truncate text-xs text-slate-500">{workspace}</div>
           </div>
         </div>
 
@@ -159,7 +199,7 @@ export default function Layout() {
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-semibold">{name}</div>
               <div className="truncate text-xs text-slate-500">
-                {isAdmin ? 'Administrator' : `${roleLabel} · ${courseCount} ${courseCount === 1 ? 'course' : 'courses'}`}
+                {isAdmin ? role : `${role} · ${courseCount} ${courseCount === 1 ? 'course' : 'courses'}`}
               </div>
             </div>
           </NavLink>
@@ -167,32 +207,39 @@ export default function Layout() {
             aria-label="Log out"
             title="Log out"
             className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-            onClick={() => supabase.auth.signOut()}
+            onClick={() => { window.location.hash = '#/login'; void supabase.auth.signOut() }}
           >
             <LogOut size={16} />
           </button>
         </div>
       </aside>
 
-      {/* Mobile top bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/80 backdrop-blur-xl md:hidden">
-        <div className="flex items-center gap-2.5 px-4 pt-3">
+      {/* Top bar for phones, tablets and small laptops */}
+      <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/80 backdrop-blur-xl xl:hidden">
+        <div className="mx-auto flex max-w-[76rem] items-center gap-2.5 px-4 pt-3 sm:px-6 md:px-10">
           <BrandMark size={30} />
-          <span className="font-display font-semibold tracking-tight">DeadlineHub</span>
+          <div className="min-w-0">
+            <div className="font-display font-semibold leading-tight tracking-tight">DeadlineHub</div>
+            <div className="hidden truncate text-xs text-slate-500 sm:block">{workspace}</div>
+          </div>
           <NavLink
             to="/account"
             aria-label="Your account"
-            className="tap ml-auto flex items-center justify-center p-1"
+            className="tap ml-auto flex min-w-0 items-center gap-2 rounded-xl p-1 sm:pr-2.5 hover:bg-slate-100"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-100 to-indigo-200 text-[12px] font-semibold text-indigo-800">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-100 to-indigo-200 text-[12px] font-semibold text-indigo-800">
               {initials(name)}
             </span>
+            <span className="hidden min-w-0 text-left sm:block">
+              <span className="block max-w-[14rem] truncate text-sm font-semibold text-slate-800">{name}</span>
+              <span className="block text-xs text-slate-500">{role}</span>
+            </span>
           </NavLink>
-          <button aria-label="Log out" className="tap rounded-lg p-2 text-slate-500 hover:bg-slate-100" onClick={() => supabase.auth.signOut()}>
+          <button aria-label="Log out" className="tap rounded-lg p-2 text-slate-500 hover:bg-slate-100" onClick={() => { window.location.hash = '#/login'; void supabase.auth.signOut() }}>
             <LogOut size={18} />
           </button>
         </div>
-        <nav className="scroll-thin flex gap-1 overflow-x-auto px-3 py-2" aria-label="Main">
+        <nav className="scroll-thin mx-auto flex max-w-[76rem] gap-1 overflow-x-auto px-3 py-2 sm:px-5 md:px-9" aria-label="Main">
           {items.map((item) => (
             <NavLink
               key={item.to}
@@ -214,9 +261,9 @@ export default function Layout() {
         </nav>
       </header>
 
-      <main id="main" tabIndex={-1} className="min-w-0 flex-1 px-4 py-7 outline-none md:px-10 md:py-9">
+      <main id="main" tabIndex={-1} className="min-w-0 flex-1 px-4 py-7 outline-none sm:px-6 md:px-10 md:py-9">
         {/* Re-key on route so each page plays its entrance. */}
-        <div key={pathname} className="mx-auto max-w-[76rem]">
+        <div key={pathname} className="mx-auto max-w-[76rem] min-[1700px]:max-w-[88rem]">
           {ready ? <Outlet /> : null}
         </div>
       </main>

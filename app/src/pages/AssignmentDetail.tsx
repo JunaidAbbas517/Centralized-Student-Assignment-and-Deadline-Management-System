@@ -10,6 +10,7 @@ import { btn, btnGhost, Card, CourseDot, courseTheme, ErrorText, input, label, P
 import { daysFromToday, formatDay, formatFull, localInputToIso, relativeLabel } from '../lib/dates'
 import { ASSIGNMENT_BUCKET, describeExtensions } from '../lib/files'
 import { setStarted } from '../lib/progress'
+import { useJumpTo } from '../lib/useJumpTo'
 import { loadAssignmentFiles, loadGrades, loadSubmissions, removeAssignmentFiles } from '../lib/submissions'
 import { supabase } from '../lib/supabase'
 import type { Assignment, AssignmentFile, DeadlineChange, Grade, Submission } from '../lib/types'
@@ -192,6 +193,7 @@ function Requirements({ assignment }: { assignment: Assignment }) {
 }
 
 function ChangeDeadline({ assignment, onDone }: { assignment: Assignment; onDone: () => void }) {
+  const jump = useJumpTo('move')
   const [value, setValue] = useState('')
   const [reason, setReason] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -228,7 +230,8 @@ function ChangeDeadline({ assignment, onDone }: { assignment: Assignment; onDone
   }
 
   return (
-    <Card className="rise" style={{ ['--i' as string]: 2 }}>
+    <div ref={jump.ref} className="scroll-mt-32">
+    <Card className={`rise ${jump.wanted ? 'ring-2 ring-indigo-300' : ''}`} style={{ ['--i' as string]: 2 }}>
       <h2 className="text-lg font-semibold">Move the deadline</h2>
       <p className="mb-5 mt-1 text-sm text-slate-500">Every enrolled student is told, and the old date stays in the history.</p>
       {!confirming ? (
@@ -265,5 +268,6 @@ function ChangeDeadline({ assignment, onDone }: { assignment: Assignment; onDone
         </div>
       )}
     </Card>
+    </div>
   )
 }

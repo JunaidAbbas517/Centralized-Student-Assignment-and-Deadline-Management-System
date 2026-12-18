@@ -138,7 +138,7 @@ export default function Account() {
               <h2 className="font-semibold text-slate-900">Sign out</h2>
               <p className="mt-1 text-sm text-slate-500">End your session on this device.</p>
             </div>
-            <button className={btnGhost} onClick={() => void supabase.auth.signOut()}>
+            <button className={btnGhost} onClick={() => { window.location.hash = '#/login'; void supabase.auth.signOut() }}>
               <LogOut size={16} aria-hidden="true" /> Log out
             </button>
           </div>

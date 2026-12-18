@@ -1,4 +1,4 @@
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import Layout from './components/Layout'
 import { Card } from './components/ui'
@@ -17,6 +17,13 @@ import ResetPassword from './pages/ResetPassword'
 import PendingApproval from './pages/PendingApproval'
 import AdminDashboard from './pages/admin/AdminDashboard'
 import AdminUsers from './pages/admin/AdminUsers'
+import AdminInstitutions from './pages/admin/AdminInstitutions'
+import InstitutionDashboard from './pages/admin/InstitutionDashboard'
+import MyPage from './pages/MyPage'
+import JoinCourse from './pages/public/JoinCourse'
+import TeacherPage from './pages/public/TeacherPage'
+import Landing from './pages/public/Landing'
+import { readPendingJoin } from './lib/teacherPage'
 
 function Splash({ text }: { text: string }) {
   return (
@@ -28,11 +35,18 @@ function Splash({ text }: { text: string }) {
 
 function Gate() {
   const { session, profile, loading, recovering } = useAuth()
+  const { pathname } = useLocation()
   if (loading) return <Splash text="Loading…" />
-  if (!session) return <Login />
+  // Logged-out visitors see the landing page at the root, and the login screen everywhere else
+  // (#/login, #/register/teacher, #/register/institution, or any app page they tried to open).
+  // Re-key so opening #/register/teacher always starts on teacher sign-up.
+  if (!session) return pathname === '/' ? <Landing /> : <Login key={pathname.startsWith('/register/') ? pathname : 'login'} />
   if (recovering) return <ResetPassword />
   if (!profile) return <Splash text="Loading your profile…" />
-  if (profile.role === 'instructor' && profile.status !== 'active') return <PendingApproval />
+  if ((profile.role === 'instructor' || profile.role === 'institution_admin') && profile.status !== 'active') return <PendingApproval />
+  // A student who signed up from a join link and confirmed by email finishes joining here.
+  const pendingJoin = profile.role === 'student' ? readPendingJoin() : null
+  if (pendingJoin) return <Navigate to={`/t/${pendingJoin.slug}/join/${pendingJoin.courseId}`} replace />
   if (profile.role === 'admin') {
     return (
       <Routes>
@@ -40,6 +54,20 @@ function Gate() {
           <Route index element={<AdminDashboard />} />
           <Route path="instructors" element={<AdminUsers key="pending" initial="pending" />} />
           <Route path="users" element={<AdminUsers key="all" initial="all" />} />
+          <Route path="institutions" element={<AdminInstitutions />} />
+          <Route path="account" element={<Account />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    )
+  }
+  if (profile.role === 'institution_admin') {
+    return (
+      <Routes>
+        <Route element={<Layout />}>
+          <Route index element={<InstitutionDashboard />} />
+          <Route path="teachers" element={<AdminUsers key="pending" initial="pending" scope="institution" />} />
+          <Route path="people" element={<AdminUsers key="all" initial="all" scope="institution" />} />
           <Route path="account" element={<Account />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
@@ -58,6 +86,7 @@ function Gate() {
         <Route path="history" element={<History />} />
         <Route path="calendar" element={<CalendarPage />} />
         <Route path="notifications" element={<Notifications />} />
+        {profile.role === 'instructor' && <Route path="my-page" element={<MyPage />} />}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
@@ -82,7 +111,12 @@ export default function App() {
   return (
     <AuthProvider>
       <HashRouter>
-        <Gate />
+        <Routes>
+          {/* Teacher pages are public: they work logged in or out. */}
+          <Route path="/t/:slug" element={<TeacherPage />} />
+          <Route path="/t/:slug/join/:courseId" element={<JoinCourse />} />
+          <Route path="*" element={<Gate />} />
+        </Routes>
       </HashRouter>
     </AuthProvider>
   )

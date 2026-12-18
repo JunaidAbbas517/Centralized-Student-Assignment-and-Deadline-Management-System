@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { ArrowLeft, Plus } from 'lucide-react'
+import { ArrowLeft, FileSpreadsheet, Loader2, Plus, Users } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import AssignmentTable from '../components/AssignmentTable'
+import { exportClassList, exportGradebook, useExporter } from '../components/ExcelReports'
 import FilePicker from '../components/FilePicker'
-import { btn, Card, courseTheme, ErrorText, input, label, SectionTitle, Segmented } from '../components/ui'
+import { btn, btnGhost, Card, courseTheme, ErrorText, input, label, SectionTitle, Segmented } from '../components/ui'
 import { localInputToIso } from '../lib/dates'
 import { ASSIGNMENT_BUCKET, extensionsFor, FILE_GROUPS, safeFileName, uploadFile } from '../lib/files'
 import { setStarted } from '../lib/progress'
 import { supabase } from '../lib/supabase'
 import type { Course, Profile, SubmissionType } from '../lib/types'
 import { useAssignments } from '../lib/useAssignments'
+import { useJumpTo } from '../lib/useJumpTo'
 import { isHandedIn } from '../lib/workStatus'
 import { LoadingState } from './Dashboard'
 
@@ -24,6 +26,7 @@ export default function CourseDetail() {
   const [loading, setLoading] = useState(true)
   const role = profile?.role === 'instructor' ? 'instructor' : 'student'
   const { assignments, work, classWork, changed, reload } = useAssignments(role)
+  const exporter = useExporter()
 
   const loadCourse = useCallback(async () => {
     const c = await supabase.from('courses').select('*').eq('id', id).single()
@@ -62,12 +65,26 @@ export default function CourseDetail() {
           </p>
         </div>
         {role === 'instructor' && (
-          <div className="rounded-2xl border border-slate-200 bg-white/80 px-4 py-2.5 text-right">
-            <div className={label}>Enrollment code</div>
-            <code className="font-mono text-base font-medium tracking-widest">{course.enrollment_code}</code>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-col gap-1.5">
+              <span className={label}>Download for Excel</span>
+              <div className="flex gap-2">
+                <button className={btnGhost} disabled={exporter.busy !== null} onClick={() => void exporter.run('gradebook', () => exportGradebook(course))}>
+                  {exporter.busy === 'gradebook' ? <Loader2 size={15} className="animate-spin" /> : <FileSpreadsheet size={15} />} Gradebook
+                </button>
+                <button className={btnGhost} disabled={exporter.busy !== null} onClick={() => void exporter.run('classlist', () => exportClassList(course))}>
+                  {exporter.busy === 'classlist' ? <Loader2 size={15} className="animate-spin" /> : <Users size={15} />} Class list
+                </button>
+              </div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white/80 px-4 py-2.5 text-right">
+              <div className={label}>Enrollment code</div>
+              <code className="font-mono text-base font-medium tracking-widest">{course.enrollment_code}</code>
+            </div>
           </div>
         )}
       </div>
+      {exporter.error && <div className="mb-4"><ErrorText message={exporter.error} /></div>}
 
       <div className={`grid gap-6 ${role === 'instructor' ? 'lg:grid-cols-[minmax(0,1fr)_22rem]' : ''}`}>
         <Card className="rise !p-0 self-start" style={{ ['--i' as string]: 2 }}>
@@ -117,6 +134,7 @@ export default function CourseDetail() {
 const REFERENCE_RULES = { allowed_extensions: [] as string[], max_file_mb: 50, max_files: 10 }
 
 function NewAssignment({ courseId, onDone }: { courseId: string; onDone: () => void }) {
+  const jump = useJumpTo('new')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [deadline, setDeadline] = useState('')
@@ -195,7 +213,8 @@ function NewAssignment({ courseId, onDone }: { courseId: string; onDone: () => v
   const check = 'h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-200'
 
   return (
-    <Card className="rise" style={{ ['--i' as string]: 3 }}>
+    <div ref={jump.ref} className="scroll-mt-32">
+    <Card className={`rise ${jump.wanted ? 'ring-2 ring-indigo-300' : ''}`} style={{ ['--i' as string]: 3 }}>
       <h2 className="mb-4 text-lg font-semibold">Publish an assignment</h2>
       <form onSubmit={submit} className="space-y-4">
         <label className="block text-sm font-medium text-slate-700">Title
@@ -277,5 +296,6 @@ function NewAssignment({ courseId, onDone }: { courseId: string; onDone: () => v
         <button className={`${btn} w-full`} disabled={busy}><Plus size={16} /> {busy ? 'Publishing…' : 'Publish to students'}</button>
       </form>
     </Card>
+    </div>
   )
 }

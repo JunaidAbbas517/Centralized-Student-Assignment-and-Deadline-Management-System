@@ -763,3 +763,573 @@ revoke execute on function public.submit_assignment(uuid, text, text, jsonb) fro
 revoke execute on function public.grade_submission(uuid, uuid, numeric, text, boolean) from public, anon;
 grant execute on function public.submit_assignment(uuid, text, text, jsonb) to authenticated;
 grant execute on function public.grade_submission(uuid, uuid, numeric, text, boolean) to authenticated;
+
+-- ========== Teacher pages and one-link join (migration "teacher_pages") ==========
+-- Each approved instructor can publish a public page at #/t/<slug>. The page shows only what the
+-- instructor chooses: profile text and the courses they list. Deadlines, announcements, grades and
+-- student data are never public. Logged-out visitors read the page only through get_teacher_page().
+
+create table public.teacher_pages (
+  instructor_id uuid primary key references public.profiles(id) on delete cascade,
+  -- 3–40 characters: lower-case letters, digits and single dashes, not at either end.
+  slug text not null unique check (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and length(slug) between 3 and 40),
+  title text not null default '' check (length(title) <= 120),
+  headline text not null default '' check (length(headline) <= 160),
+  bio text not null default '' check (length(bio) <= 1200),
+  office_hours text not null default '' check (length(office_hours) <= 160),
+  contact_email text not null default '' check (length(contact_email) <= 200),
+  show_email boolean not null default false,
+  accent text not null default 'violet' check (accent in ('violet', 'teal', 'orange', 'blue')),
+  published boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+
+-- What a course shows on its teacher's page, and how students may join from there.
+-- join_mode: 'open' joins at once; 'approval' sends a request the instructor accepts or declines.
+-- The enrollment code keeps working either way.
+alter table public.courses
+  add column description text not null default '' check (length(description) <= 300),
+  add column schedule text not null default '' check (length(schedule) <= 120),
+  add column show_on_page boolean not null default false,
+  add column join_mode text not null default 'open' check (join_mode in ('open', 'approval'));
+grant update (description, schedule, show_on_page, join_mode) on public.courses to authenticated;
+
+create table public.join_requests (
+  id uuid primary key default gen_random_uuid(),
+  course_id uuid not null references public.courses(id) on delete cascade,
+  student_id uuid not null references public.profiles(id) on delete cascade,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'declined')),
+  created_at timestamptz not null default now(),
+  decided_at timestamptz,
+  unique (course_id, student_id)
+);
+create index on public.join_requests (student_id);
+
+alter table public.notifications drop constraint notifications_type_check;
+alter table public.notifications add constraint notifications_type_check
+  check (type in ('deadline_changed', 'reminder', 'new_assignment', 'submission_received', 'graded', 'join_approved'));
+
+-- ---------- Row-level security ----------
+
+alter table public.teacher_pages enable row level security;
+alter table public.join_requests enable row level security;
+revoke all on public.teacher_pages, public.join_requests from anon;
+
+-- An instructor manages only their own page, and only once approved.
+create policy teacher_pages_select on public.teacher_pages for select to authenticated using (
+  instructor_id = (select auth.uid()) or public.is_admin()
+);
+create policy teacher_pages_insert on public.teacher_pages for insert to authenticated with check (
+  instructor_id = (select auth.uid()) and public.is_instructor()
+);
+create policy teacher_pages_update on public.teacher_pages for update to authenticated
+  using (instructor_id = (select auth.uid()) and public.is_instructor())
+  with check (instructor_id = (select auth.uid()) and public.is_instructor());
+revoke delete on public.teacher_pages from authenticated;
+
+-- Students see their own requests; instructors see requests for their courses. Written only by RPCs.
+create policy join_requests_select on public.join_requests for select to authenticated using (
+  student_id = (select auth.uid()) or public.is_instructor_of(course_id)
+);
+revoke insert, update, delete on public.join_requests from authenticated;
+
+-- ---------- RPC: the public page (callable logged out) ----------
+-- Returns null when the page does not exist, is unpublished, or its instructor is not approved.
+-- Only listed, unarchived courses appear. For a signed-in student, each course carries
+-- my_status: 'enrolled', 'pending', 'declined' or null.
+
+create or replace function public.get_teacher_page(p_slug text)
+returns json language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_page public.teacher_pages%rowtype;
+  v_name text;
+  v_me uuid := (select auth.uid());
+begin
+  select tp.* into v_page from public.teacher_pages tp
+  join public.profiles p on p.id = tp.instructor_id
+  where tp.slug = lower(trim(p_slug)) and tp.published and p.role = 'instructor' and p.status = 'active';
+  if v_page.instructor_id is null then
+    return null;
+  end if;
+  select full_name into v_name from public.profiles where id = v_page.instructor_id;
+
+  return json_build_object(
+    'slug', v_page.slug,
+    'name', v_name,
+    'title', v_page.title,
+    'headline', v_page.headline,
+    'bio', v_page.bio,
+    'office_hours', v_page.office_hours,
+    'contact_email', case when v_page.show_email then v_page.contact_email else '' end,
+    'accent', v_page.accent,
+    'courses', coalesce((
+      select json_agg(json_build_object(
+        'id', c.id, 'name', c.name, 'course_code', c.course_code, 'description', c.description,
+        'schedule', c.schedule, 'join_mode', c.join_mode,
+        'my_status', case
+          when v_me is null then null
+          when exists (select 1 from public.enrollments e where e.course_id = c.id and e.student_id = v_me) then 'enrolled'
+          else (select r.status from public.join_requests r where r.course_id = c.id and r.student_id = v_me)
+        end
+      ) order by c.course_code)
+      from public.courses c
+      where c.instructor_id = v_page.instructor_id and c.show_on_page and not c.archived
+    ), '[]'::json)
+  );
+end $$;
+
+-- ---------- RPC: join a course from a teacher page ----------
+-- Returns 'enrolled' or 'pending'. Checks every rule on the server.
+
+create or replace function public.join_course(p_course uuid)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_me uuid := (select auth.uid());
+  v_c public.courses%rowtype;
+  v_status text;
+begin
+  if not exists (select 1 from public.profiles where id = v_me and role = 'student') then
+    raise exception 'Only student accounts can join courses';
+  end if;
+  select * into v_c from public.courses where id = p_course;
+  if v_c.id is null or v_c.archived or not v_c.show_on_page or not exists (
+    select 1 from public.teacher_pages tp join public.profiles p on p.id = tp.instructor_id
+    where tp.instructor_id = v_c.instructor_id and tp.published and p.role = 'instructor' and p.status = 'active'
+  ) then
+    raise exception 'This course is not open for joining. Ask your teacher for the enrollment code.';
+  end if;
+
+  if exists (select 1 from public.enrollments where course_id = v_c.id and student_id = v_me) then
+    return 'enrolled';
+  end if;
+
+  if v_c.join_mode = 'open' then
+    insert into public.enrollments (student_id, course_id) values (v_me, v_c.id) on conflict (student_id, course_id) do nothing;
+    update public.join_requests set status = 'approved', decided_at = now() where course_id = v_c.id and student_id = v_me;
+    return 'enrolled';
+  end if;
+
+  select status into v_status from public.join_requests where course_id = v_c.id and student_id = v_me;
+  if v_status = 'declined' then
+    raise exception 'Your teacher declined this request. Contact them if you think this is a mistake.';
+  end if;
+  insert into public.join_requests (course_id, student_id) values (v_c.id, v_me)
+  on conflict (course_id, student_id) do nothing;
+  return 'pending';
+end $$;
+
+-- ---------- RPC: the instructor accepts or declines a request ----------
+
+create or replace function public.decide_join_request(p_request uuid, p_approve boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_r public.join_requests%rowtype;
+  v_course text;
+begin
+  select * into v_r from public.join_requests where id = p_request for update;
+  if v_r.id is null then
+    raise exception 'Request not found';
+  end if;
+  if not public.is_instructor_of(v_r.course_id) then
+    raise exception 'Only the course instructor can decide this request';
+  end if;
+  if v_r.status <> 'pending' then
+    raise exception 'This request was already decided';
+  end if;
+
+  update public.join_requests set status = case when p_approve then 'approved' else 'declined' end, decided_at = now()
+  where id = p_request;
+
+  if p_approve then
+    insert into public.enrollments (student_id, course_id) values (v_r.student_id, v_r.course_id)
+    on conflict (student_id, course_id) do nothing;
+    select name into v_course from public.courses where id = v_r.course_id;
+    insert into public.notifications (recipient_id, type, message)
+    values (v_r.student_id, 'join_approved', 'You were accepted into ' || v_course);
+  end if;
+end $$;
+
+-- Instructors may see the names of students who asked to join their courses.
+create policy profiles_select_requesters on public.profiles for select to authenticated using (
+  exists (select 1 from public.join_requests r join public.courses c on c.id = r.course_id
+          where r.student_id = profiles.id and c.instructor_id = (select auth.uid()))
+);
+
+revoke execute on function public.get_teacher_page(text) from public;
+revoke execute on function public.join_course(uuid) from public, anon;
+revoke execute on function public.decide_join_request(uuid, boolean) from public, anon;
+grant execute on function public.get_teacher_page(text) to anon, authenticated;
+grant execute on function public.join_course(uuid) to authenticated;
+grant execute on function public.decide_join_request(uuid, boolean) to authenticated;
+
+-- ========== Every join is a request (migration "approval_only_join") ==========
+-- Joining from a teacher page always sends a request that the instructor approves or declines.
+-- Once approved, the student is enrolled and stays enrolled. The per-course join mode is removed.
+
+create or replace function public.get_teacher_page(p_slug text)
+returns json language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_page public.teacher_pages%rowtype;
+  v_name text;
+  v_me uuid := (select auth.uid());
+begin
+  select tp.* into v_page from public.teacher_pages tp
+  join public.profiles p on p.id = tp.instructor_id
+  where tp.slug = lower(trim(p_slug)) and tp.published and p.role = 'instructor' and p.status = 'active';
+  if v_page.instructor_id is null then
+    return null;
+  end if;
+  select full_name into v_name from public.profiles where id = v_page.instructor_id;
+
+  return json_build_object(
+    'slug', v_page.slug,
+    'name', v_name,
+    'title', v_page.title,
+    'headline', v_page.headline,
+    'bio', v_page.bio,
+    'office_hours', v_page.office_hours,
+    'contact_email', case when v_page.show_email then v_page.contact_email else '' end,
+    'accent', v_page.accent,
+    'courses', coalesce((
+      select json_agg(json_build_object(
+        'id', c.id, 'name', c.name, 'course_code', c.course_code, 'description', c.description,
+        'schedule', c.schedule,
+        'my_status', case
+          when v_me is null then null
+          when exists (select 1 from public.enrollments e where e.course_id = c.id and e.student_id = v_me) then 'enrolled'
+          else (select r.status from public.join_requests r where r.course_id = c.id and r.student_id = v_me)
+        end
+      ) order by c.course_code)
+      from public.courses c
+      where c.instructor_id = v_page.instructor_id and c.show_on_page and not c.archived
+    ), '[]'::json)
+  );
+end $$;
+
+create or replace function public.join_course(p_course uuid)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_me uuid := (select auth.uid());
+  v_c public.courses%rowtype;
+  v_status text;
+begin
+  if not exists (select 1 from public.profiles where id = v_me and role = 'student') then
+    raise exception 'Only student accounts can join courses';
+  end if;
+  select * into v_c from public.courses where id = p_course;
+  if v_c.id is null or v_c.archived or not v_c.show_on_page or not exists (
+    select 1 from public.teacher_pages tp join public.profiles p on p.id = tp.instructor_id
+    where tp.instructor_id = v_c.instructor_id and tp.published and p.role = 'instructor' and p.status = 'active'
+  ) then
+    raise exception 'This course is not open for joining. Ask your teacher for the enrollment code.';
+  end if;
+
+  if exists (select 1 from public.enrollments where course_id = v_c.id and student_id = v_me) then
+    return 'enrolled';
+  end if;
+
+  select status into v_status from public.join_requests where course_id = v_c.id and student_id = v_me;
+  if v_status = 'declined' then
+    raise exception 'Your teacher declined this request. Contact them if you think this is a mistake.';
+  end if;
+  -- An old approved request without an enrollment (the student was removed) starts over as pending.
+  insert into public.join_requests (course_id, student_id) values (v_c.id, v_me)
+  on conflict (course_id, student_id) do update set status = 'pending', created_at = now(), decided_at = null
+  where public.join_requests.status = 'approved';
+  return 'pending';
+end $$;
+
+alter table public.courses drop column join_mode;
+
+-- ========== Institutions (migration "institutions") ==========
+-- Three kinds of account space:
+--   * Individual: independent teachers and their students. The platform admin approves the teachers.
+--   * Institution: teachers and students who belong to an institution. They sign up with the
+--     institution's code; the institution's own admin approves its teachers.
+--   * Admin: institution admins (one institution each) and the platform admin (role 'admin').
+-- An institution registers itself; the platform admin approves it before its code works.
+
+create table public.institutions (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (length(trim(name)) between 2 and 120),
+  code text not null unique default upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8)),
+  status text not null default 'pending' check (status in ('active', 'pending', 'rejected')),
+  created_at timestamptz not null default now()
+);
+
+alter table public.profiles add column institution_id uuid references public.institutions(id) on delete set null;
+create index on public.profiles (institution_id);
+alter table public.profiles drop constraint profiles_role_check;
+alter table public.profiles add constraint profiles_role_check
+  check (role in ('student', 'instructor', 'institution_admin', 'admin'));
+
+-- ---------- Helpers ----------
+
+create or replace function public.my_institution_id()
+returns uuid language sql stable security definer set search_path = '' as $$
+  select institution_id from public.profiles where id = (select auth.uid());
+$$;
+
+-- The institution the caller administers (only an approved institution admin has one).
+create or replace function public.admin_institution_id()
+returns uuid language sql stable security definer set search_path = '' as $$
+  select institution_id from public.profiles
+  where id = (select auth.uid()) and role = 'institution_admin' and status = 'active';
+$$;
+
+-- ---------- Row-level security ----------
+
+alter table public.institutions enable row level security;
+revoke all on public.institutions from anon;
+revoke insert, update, delete on public.institutions from authenticated;
+create policy institutions_select on public.institutions for select to authenticated using (
+  public.is_admin() or id = public.my_institution_id()
+);
+
+-- Institution admins see the accounts of their own institution.
+create policy profiles_select_institution on public.profiles for select to authenticated using (
+  institution_id is not null and institution_id = public.admin_institution_id()
+);
+
+-- ---------- Sign-up ----------
+-- Metadata from the sign-up form: full_name, requested_role ('student' | 'instructor' |
+-- 'institution_admin'), institution_code (joining an institution) or institution_name (registering one).
+
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_meta jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+  v_req text := coalesce(v_meta ->> 'requested_role', '');
+  v_code text := upper(trim(coalesce(v_meta ->> 'institution_code', '')));
+  v_inst_name text := trim(coalesce(v_meta ->> 'institution_name', ''));
+  v_inst uuid;
+  v_role text := 'student';
+  v_status text := 'active';
+begin
+  if v_req = 'institution_admin' then
+    if length(v_inst_name) < 2 then
+      raise exception 'Enter the name of your institution';
+    end if;
+    insert into public.institutions (name) values (left(v_inst_name, 120)) returning id into v_inst;
+    v_role := 'institution_admin';
+    v_status := 'pending';
+  else
+    if v_code <> '' then
+      select id into v_inst from public.institutions where code = v_code and status = 'active';
+      if v_inst is null then
+        raise exception 'Unknown institution code';
+      end if;
+    end if;
+    if v_req = 'instructor' then
+      v_role := 'instructor';
+      v_status := 'pending';
+    end if;
+  end if;
+
+  insert into public.profiles (id, full_name, email, role, status, institution_id)
+  values (new.id, coalesce(v_meta ->> 'full_name', ''), coalesce(new.email, ''), v_role, v_status, v_inst);
+  return new;
+end $$;
+
+-- ---------- Public lookup of an institution code (sign-up form) ----------
+
+create or replace function public.lookup_institution(p_code text)
+returns json language sql stable security definer set search_path = '' as $$
+  select json_build_object('name', name) from public.institutions
+  where code = upper(trim(p_code)) and status = 'active';
+$$;
+
+-- ---------- Verifying teachers ----------
+-- The platform admin verifies any teacher; an institution admin verifies their own institution's teachers.
+
+create or replace function public.set_instructor_status(p_user uuid, p_status text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_inst uuid;
+begin
+  if p_status not in ('active', 'pending', 'rejected') then
+    raise exception 'Unknown status %', p_status;
+  end if;
+  select institution_id into v_inst from public.profiles where id = p_user and role = 'instructor';
+  if not found then
+    raise exception 'That user is not an instructor';
+  end if;
+  if not (public.is_admin() or (v_inst is not null and v_inst = public.admin_institution_id())) then
+    raise exception 'Only an admin of this teacher''s institution can verify them';
+  end if;
+  update public.profiles set status = p_status where id = p_user;
+end $$;
+
+-- ---------- Approving institutions (platform admin) ----------
+
+create or replace function public.set_institution_status(p_institution uuid, p_status text)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Only the platform admin can approve institutions';
+  end if;
+  if p_status not in ('active', 'pending', 'rejected') then
+    raise exception 'Unknown status %', p_status;
+  end if;
+  update public.institutions set status = p_status where id = p_institution;
+  if not found then
+    raise exception 'Institution not found';
+  end if;
+  update public.profiles set status = p_status where institution_id = p_institution and role = 'institution_admin';
+end $$;
+
+-- ---------- Institution admin: dashboard figures ----------
+
+create or replace function public.institution_stats()
+returns json language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_inst uuid := public.admin_institution_id();
+begin
+  if v_inst is null then
+    raise exception 'Only an institution admin can see these figures';
+  end if;
+  return (
+    select json_build_object(
+      'id', i.id, 'name', i.name, 'code', i.code,
+      'teachers', (select count(*) from public.profiles where institution_id = v_inst and role = 'instructor' and status = 'active'),
+      'pending', (select count(*) from public.profiles where institution_id = v_inst and role = 'instructor' and status = 'pending'),
+      'students', (select count(*) from public.profiles where institution_id = v_inst and role = 'student'),
+      'courses', (select count(*) from public.courses c join public.profiles p on p.id = c.instructor_id
+                  where p.institution_id = v_inst and not c.archived),
+      'enrollments', (select count(*) from public.enrollments e join public.courses c on c.id = e.course_id
+                      join public.profiles p on p.id = c.instructor_id where p.institution_id = v_inst),
+      'assignments', (select count(*) from public.assignments a join public.courses c on c.id = a.course_id
+                      join public.profiles p on p.id = c.instructor_id where p.institution_id = v_inst),
+      'course_list', coalesce((
+        select json_agg(row_to_json(t) order by t.students desc, t.name)
+        from (
+          select c.id, c.name, c.course_code, c.archived, p.full_name as instructor,
+            (select count(*) from public.enrollments e where e.course_id = c.id) as students,
+            (select count(*) from public.assignments a where a.course_id = c.id) as assignments
+          from public.courses c join public.profiles p on p.id = c.instructor_id
+          where p.institution_id = v_inst
+        ) t
+      ), '[]'::json)
+    )
+    from public.institutions i where i.id = v_inst
+  );
+end $$;
+
+-- ---------- Platform admin: dashboard figures (now with institutions) ----------
+
+create or replace function public.admin_stats()
+returns json language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Only an admin can see platform statistics';
+  end if;
+  return json_build_object(
+    'students', (select count(*) from public.profiles where role = 'student'),
+    'instructors', (select count(*) from public.profiles where role = 'instructor' and status = 'active'),
+    'pending', (select count(*) from public.profiles where role = 'instructor' and status = 'pending'),
+    'rejected', (select count(*) from public.profiles where role = 'instructor' and status = 'rejected'),
+    'institutions', (select count(*) from public.institutions where status = 'active'),
+    'pending_institutions', (select count(*) from public.institutions where status = 'pending'),
+    'courses', (select count(*) from public.courses where not archived),
+    'archived_courses', (select count(*) from public.courses where archived),
+    'assignments', (select count(*) from public.assignments),
+    'upcoming', (select count(*) from public.assignments where current_deadline > now()),
+    'enrollments', (select count(*) from public.enrollments),
+    'deadline_changes', (select count(*) from public.deadline_changes),
+    'new_users_7d', (select count(*) from public.profiles where created_at > now() - interval '7 days'),
+    'completed', (select count(*) from public.assignment_progress where status = 'completed'),
+    'course_list', coalesce((
+      select json_agg(row_to_json(t) order by t.students desc, t.name)
+      from (
+        select c.id, c.name, c.course_code, c.archived, p.full_name as instructor,
+          (select count(*) from public.enrollments e where e.course_id = c.id) as students,
+          (select count(*) from public.assignments a where a.course_id = c.id) as assignments
+        from public.courses c join public.profiles p on p.id = c.instructor_id
+      ) t
+    ), '[]'::json),
+    'institution_list', coalesce((
+      select json_agg(row_to_json(t) order by (t.status = 'pending') desc, t.created_at desc)
+      from (
+        select i.id, i.name, i.code, i.status, i.created_at,
+          (select string_agg(p.full_name || ' <' || p.email || '>', ', ') from public.profiles p
+            where p.institution_id = i.id and p.role = 'institution_admin') as admins,
+          (select count(*) from public.profiles p where p.institution_id = i.id and p.role = 'instructor') as teachers,
+          (select count(*) from public.profiles p where p.institution_id = i.id and p.role = 'student') as students
+        from public.institutions i
+      ) t
+    ), '[]'::json)
+  );
+end $$;
+
+-- ---------- Teacher pages show the teacher's institution ----------
+
+create or replace function public.get_teacher_page(p_slug text)
+returns json language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_page public.teacher_pages%rowtype;
+  v_name text;
+  v_inst text;
+  v_me uuid := (select auth.uid());
+begin
+  select tp.* into v_page from public.teacher_pages tp
+  join public.profiles p on p.id = tp.instructor_id
+  where tp.slug = lower(trim(p_slug)) and tp.published and p.role = 'instructor' and p.status = 'active';
+  if v_page.instructor_id is null then
+    return null;
+  end if;
+  select p.full_name, i.name into v_name, v_inst
+  from public.profiles p left join public.institutions i on i.id = p.institution_id and i.status = 'active'
+  where p.id = v_page.instructor_id;
+
+  return json_build_object(
+    'slug', v_page.slug,
+    'name', v_name,
+    'institution', coalesce(v_inst, ''),
+    'title', v_page.title,
+    'headline', v_page.headline,
+    'bio', v_page.bio,
+    'office_hours', v_page.office_hours,
+    'contact_email', case when v_page.show_email then v_page.contact_email else '' end,
+    'accent', v_page.accent,
+    'courses', coalesce((
+      select json_agg(json_build_object(
+        'id', c.id, 'name', c.name, 'course_code', c.course_code, 'description', c.description,
+        'schedule', c.schedule,
+        'my_status', case
+          when v_me is null then null
+          when exists (select 1 from public.enrollments e where e.course_id = c.id and e.student_id = v_me) then 'enrolled'
+          else (select r.status from public.join_requests r where r.course_id = c.id and r.student_id = v_me)
+        end
+      ) order by c.course_code)
+      from public.courses c
+      where c.instructor_id = v_page.instructor_id and c.show_on_page and not c.archived
+    ), '[]'::json)
+  );
+end $$;
+
+-- ---------- Function permissions ----------
+
+revoke execute on function public.my_institution_id() from public, anon;
+revoke execute on function public.admin_institution_id() from public, anon;
+revoke execute on function public.lookup_institution(text) from public;
+revoke execute on function public.set_institution_status(uuid, text) from public, anon;
+revoke execute on function public.institution_stats() from public, anon;
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
+grant execute on function public.my_institution_id() to authenticated;
+grant execute on function public.admin_institution_id() to authenticated;
+grant execute on function public.lookup_institution(text) to anon, authenticated;
+grant execute on function public.set_institution_status(uuid, text) to authenticated;
+grant execute on function public.institution_stats() to authenticated;
+
+-- A student's own join requests with the course name and code. Students cannot read
+-- courses they are not enrolled in, so this returns only those two harmless fields.
+create or replace function public.my_join_requests()
+returns table (id uuid, status text, created_at timestamptz, course_name text, course_code text)
+language sql stable security definer set search_path = '' as $$
+  select r.id, r.status::text, r.created_at, c.name, c.course_code
+  from public.join_requests r join public.courses c on c.id = r.course_id
+  where r.student_id = (select auth.uid())
+  order by r.created_at desc
+$$;
+revoke execute on function public.my_join_requests() from public, anon;
+grant execute on function public.my_join_requests() to authenticated;

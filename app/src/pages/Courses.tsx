@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Archive, ArchiveRestore, ArrowRight, Check, Copy, KeyRound, Plus } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRight, Check, Clock, Copy, Globe, KeyRound, Plus } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { btn, Card, courseTheme, ErrorText, input, label, PageHeader, registerCourses } from '../components/ui'
+import { btn, btnGhost, Card, courseTheme, ErrorText, input, label, PageHeader, Pill, registerCourses } from '../components/ui'
 import { supabase } from '../lib/supabase'
 import type { Course } from '../lib/types'
 import { LoadingState } from './Dashboard'
@@ -36,8 +36,13 @@ export default function Courses() {
 
   return (
     <div>
-      <PageHeader eyebrow={isInstructor ? 'Courses you teach' : 'Courses you take'} title="Courses" />
+      <PageHeader eyebrow={isInstructor ? 'Courses you teach' : 'Courses you take'} title="Courses">
+        {isInstructor && (
+          <Link to="/my-page" className={btnGhost}><Globe size={16} aria-hidden="true" /> Teacher page</Link>
+        )}
+      </PageHeader>
       {isInstructor ? <CreateCourse instructorId={profile.id} onDone={load} /> : <EnrollForm onDone={load} />}
+      {!isInstructor && <MyRequests />}
       <ErrorText message={error} />
 
       {loading ? (
@@ -90,8 +95,11 @@ function CourseCard({ course: c, count, isInstructor, onChange }: { course: Cour
         <Link to={`/courses/${c.id}`} className="font-display text-lg font-semibold leading-snug tracking-tight text-slate-900 after:absolute after:inset-0 hover:text-indigo-700">
           {c.name}
         </Link>
-        <div className="mt-1 text-sm text-slate-500">
-          {count} {count === 1 ? 'assignment' : 'assignments'}{c.archived ? ' · Archived' : ''}
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-500">
+          <span>{count} {count === 1 ? 'assignment' : 'assignments'}{c.archived ? ' · Archived' : ''}</span>
+          {isInstructor && c.show_on_page && !c.archived && (
+            <Pill tone="in_progress"><Globe size={11} aria-hidden="true" /> On your page</Pill>
+          )}
         </div>
 
         {isInstructor ? (
@@ -157,7 +165,10 @@ function CreateCourse({ instructorId, onDone }: { instructorId: string; onDone: 
         <button className={btn}><Plus size={16} /> Create course</button>
       </form>
       <ErrorText message={error} />
-      <p className="mt-3 text-xs text-slate-500">Each new course gets its own enrollment code to share with students.</p>
+      <p className="mt-3 text-xs text-slate-500">
+        Each new course gets its own enrollment code. To list it on your public teacher page, open{' '}
+        <Link to="/my-page" className="font-semibold text-indigo-700 hover:text-indigo-800">My page</Link>.
+      </p>
     </Card>
   )
 }
@@ -205,6 +216,48 @@ function EnrollForm({ onDone }: { onDone: () => void }) {
         <ErrorText message={error} />
         {ok && <p className="text-sm text-emerald-700">You are in. The course is listed below.</p>}
       </div>
+    </Card>
+  )
+}
+
+type RequestRow = { id: string; status: 'pending' | 'declined' | 'approved'; created_at: string; course_name: string | null; course_code: string | null }
+
+/** A student's join requests that are still waiting, or were declined.
+ *  Uses an RPC because students cannot read courses they have not joined yet. */
+function MyRequests() {
+  const [rows, setRows] = useState<RequestRow[]>([])
+
+  useEffect(() => {
+    let cancelled = false
+    void supabase
+      .rpc('my_join_requests')
+      .then(({ data }) => {
+        if (!cancelled) setRows(((data ?? []) as unknown as RequestRow[]).filter((r) => r.status !== 'approved'))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  if (rows.length === 0) return null
+  return (
+    <Card className="rise mt-5 !p-5" style={{ ['--i' as string]: 2 }}>
+      <h2 className="mb-3 text-base font-semibold">Join requests</h2>
+      <ul className="divide-y divide-slate-100">
+        {rows.map((r) => (
+          <li key={r.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+            <span className="min-w-0">
+              <span className="mr-2 font-mono text-xs text-slate-500">{r.course_code}</span>
+              <span className="font-medium text-slate-900">{r.course_name ?? 'Course'}</span>
+            </span>
+            {r.status === 'pending' ? (
+              <Pill tone="changed"><Clock size={11} aria-hidden="true" /> Waiting for teacher</Pill>
+            ) : (
+              <Pill tone="overdue">Declined</Pill>
+            )}
+          </li>
+        ))}
+      </ul>
     </Card>
   )
 }

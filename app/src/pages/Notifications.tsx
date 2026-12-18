@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Award, BellRing, CalendarPlus, CheckCheck, FileCheck, RefreshCw } from 'lucide-react'
+import { Award, BellRing, CalendarPlus, CheckCheck, FileCheck, RefreshCw, UserCheck } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { btnGhost, Card, courseTheme, ErrorText, PageHeader } from '../components/ui'
 import { whenLabel } from '../lib/dates'
@@ -12,6 +12,7 @@ type Row = Notification & { assignments: { title: string; course_id: string; cou
 
 const ICONS = {
   deadline_changed: RefreshCw, reminder: BellRing, new_assignment: CalendarPlus, submission_received: FileCheck, graded: Award,
+  join_approved: UserCheck,
 } as const
 
 export default function Notifications() {

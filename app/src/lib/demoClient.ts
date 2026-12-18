@@ -18,7 +18,9 @@ const RELATIONS: Record<string, Record<string, [string, string]>> = {
   assignments: { courses: ['course_id', 'courses'] },
   deadline_changes: { assignments: ['assignment_id', 'assignments'] },
   enrollments: { profiles: ['student_id', 'profiles'] },
+  join_requests: { profiles: ['student_id', 'profiles'], courses: ['course_id', 'courses'] },
   notifications: { assignments: ['assignment_id', 'assignments'] },
+  profiles: { institutions: ['institution_id', 'institutions'] },
 }
 
 // One-to-many embeds: table -> embed name -> [foreign key on the child table, child table]
@@ -88,7 +90,12 @@ export function createDemoClient() {
       case 'notifications':
         return row.recipient_id === session?.user.id
       case 'profiles':
-        return me()?.role === 'admin' || me()?.role === 'instructor' || row.id === session?.user.id || row.role === 'instructor'
+        return (
+          me()?.role === 'admin' || me()?.role === 'instructor' || row.id === session?.user.id || row.role === 'instructor' ||
+          (me()?.role === 'institution_admin' && !!me()?.institution_id && row.institution_id === me()?.institution_id)
+        )
+      case 'institutions':
+        return me()?.role === 'admin' || (!!me()?.institution_id && row.id === me()?.institution_id)
       case 'assignment_progress':
         return row.student_id === session?.user.id
       case 'assignment_files': {
@@ -100,6 +107,12 @@ export function createDemoClient() {
       case 'submission_files': {
         const s = db.submissions.find((x) => x.id === row.submission_id)
         return !!s && visible('submissions', s)
+      }
+      case 'teacher_pages':
+        return row.instructor_id === session?.user.id || me()?.role === 'admin'
+      case 'join_requests': {
+        const course = db.courses.find((c) => c.id === row.course_id)
+        return row.student_id === session?.user.id || course?.instructor_id === session?.user.id
       }
       case 'grades':
         return (row.student_id === session?.user.id && !!row.returned_at) || me()?.role === 'admin' || teaches(row.assignment_id)
@@ -126,6 +139,10 @@ export function createDemoClient() {
     }
     return out
   }
+
+  const IN = Symbol('in')
+  const matches = (cell: unknown, v: unknown) =>
+    v && typeof v === 'object' && IN in v ? (v as { [IN]: unknown[] })[IN].includes(cell) : (cell ?? null) === (v ?? null)
 
   class Query implements PromiseLike<{ data: unknown; error: { message: string } | null; count?: number }> {
     private op: 'select' | 'insert' | 'update' | 'upsert' | 'delete' = 'select'
@@ -159,6 +176,8 @@ export function createDemoClient() {
     }
     delete() { this.op = 'delete'; return this }
     eq(col: string, val: unknown) { this.filters.push([col, val]); return this }
+    is(col: string, val: null) { this.filters.push([col, val]); return this }
+    in(col: string, vals: unknown[]) { this.filters.push([col, { [IN]: vals }]); return this }
     order(col: string, opts?: { ascending?: boolean }) { this.orderBy = { col, asc: opts?.ascending !== false }; return this }
     limit(n: number) { this.limitN = n; return this }
     single() { this.mode = 'single'; return this }
@@ -172,7 +191,7 @@ export function createDemoClient() {
     }
 
     private matching(): Row[] {
-      return db[this.table].filter((r) => visible(this.table, r) && this.filters.every(([c, v]) => r[c] === v))
+      return db[this.table].filter((r) => visible(this.table, r) && this.filters.every(([c, v]) => matches(r[c], v)))
     }
 
     private run() {
@@ -182,6 +201,7 @@ export function createDemoClient() {
         if (this.table === 'courses') {
           row.archived = false
           row.enrollment_code = uid().slice(-8).toUpperCase()
+          Object.assign(row, { description: '', schedule: '', show_on_page: false, ...this.payload })
         }
         if (this.table === 'assignments') Object.assign(row, { ...ASSIGNMENT_DEFAULTS, ...this.payload })
         if (this.table === 'assignment_files') row.uploaded_at = row.created_at
@@ -200,6 +220,12 @@ export function createDemoClient() {
         return { data: null, error: null }
       }
       if (this.op === 'upsert') {
+        if (this.table === 'teacher_pages') {
+          const taken = rows.some((r) => r.slug === this.payload.slug && r.instructor_id !== this.payload.instructor_id)
+          if (taken) {
+            return { data: null, error: { message: 'duplicate key value violates unique constraint "teacher_pages_slug_key"', code: '23505' } }
+          }
+        }
         const existing = rows.find((r) => this.conflict.every((c) => r[c] === this.payload[c]))
         if (existing) Object.assign(existing, this.payload)
         else rows.push({ id: uid(), ...this.payload })
@@ -222,11 +248,91 @@ export function createDemoClient() {
     }
   }
 
+  /** A course a student may join from a teacher page: listed, live, and its teacher's page is published. */
+  const joinable = (courseId: unknown) => {
+    const c = db.courses.find((x) => x.id === courseId)
+    if (!c || c.archived || !c.show_on_page) return undefined
+    const page = db.teacher_pages.find((t) => t.instructor_id === c.instructor_id && t.published)
+    const teacher = db.profiles.find((p) => p.id === c.instructor_id && p.role === 'instructor' && p.status === 'active')
+    return page && teacher ? c : undefined
+  }
+
   const rpc = async (name: string, args: Record<string, unknown>) => {
+    if (name === 'get_teacher_page') {
+      const slug = String(args.p_slug ?? '').trim().toLowerCase()
+      const page = db.teacher_pages.find((t) => t.slug === slug && t.published)
+      const teacher = page && db.profiles.find((p) => p.id === page.instructor_id && p.role === 'instructor' && p.status === 'active')
+      if (!page || !teacher) return { data: null, error: null }
+      const inst = db.institutions.find((i) => i.id === teacher.institution_id && i.status === 'active')
+      const myId = session?.user.id
+      const courses = db.courses
+        .filter((c) => c.instructor_id === page.instructor_id && c.show_on_page && !c.archived)
+        .sort((x, y) => String(x.course_code).localeCompare(String(y.course_code)))
+        .map((c) => ({
+          id: c.id, name: c.name, course_code: c.course_code, description: c.description, schedule: c.schedule,
+          my_status: !myId
+            ? null
+            : db.enrollments.some((e) => e.course_id === c.id && e.student_id === myId)
+              ? 'enrolled'
+              : (db.join_requests.find((r) => r.course_id === c.id && r.student_id === myId)?.status ?? null),
+        }))
+      return {
+        data: {
+          slug: page.slug, name: teacher.full_name, institution: inst?.name ?? '', title: page.title, headline: page.headline, bio: page.bio,
+          office_hours: page.office_hours, contact_email: page.show_email ? page.contact_email : '', accent: page.accent, courses,
+        },
+        error: null,
+      }
+    }
+    if (name === 'join_course') {
+      if (me()?.role !== 'student') return { data: null, error: { message: 'Only student accounts can join courses' } }
+      const c = joinable(args.p_course)
+      if (!c) return { data: null, error: { message: 'This course is not open for joining. Ask your teacher for the enrollment code.' } }
+      const myId = session?.user.id
+      if (enrolledIn(c.id)) return { data: 'enrolled', error: null }
+      // Every join is a request; the teacher approves it before the student is enrolled.
+      const req = db.join_requests.find((r) => r.course_id === c.id && r.student_id === myId)
+      if (req?.status === 'declined') {
+        return { data: null, error: { message: 'Your teacher declined this request. Contact them if you think this is a mistake.' } }
+      }
+      if (!req) db.join_requests.push({ id: uid(), course_id: c.id, student_id: myId, status: 'pending', created_at: new Date().toISOString(), decided_at: null })
+      else if (req.status === 'approved') Object.assign(req, { status: 'pending', created_at: new Date().toISOString(), decided_at: null })
+      return { data: 'pending', error: null }
+    }
+    if (name === 'my_join_requests') {
+      const myId = session?.user.id
+      const rows = db.join_requests
+        .filter((r) => r.student_id === myId)
+        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+        .map((r) => {
+          const c = db.courses.find((x) => x.id === r.course_id)
+          return { id: r.id, status: r.status, created_at: r.created_at, course_name: c?.name ?? null, course_code: c?.course_code ?? null }
+        })
+      return { data: rows, error: null }
+    }
+    if (name === 'decide_join_request') {
+      const r = db.join_requests.find((x) => x.id === args.p_request)
+      if (!r) return { data: null, error: { message: 'Request not found' } }
+      const c = db.courses.find((x) => x.id === r.course_id)
+      if (c?.instructor_id !== session?.user.id) return { data: null, error: { message: 'Only the course instructor can decide this request' } }
+      if (r.status !== 'pending') return { data: null, error: { message: 'This request was already decided' } }
+      const now = new Date().toISOString()
+      Object.assign(r, { status: args.p_approve ? 'approved' : 'declined', decided_at: now })
+      if (args.p_approve) {
+        if (!db.enrollments.some((e) => e.course_id === r.course_id && e.student_id === r.student_id)) {
+          db.enrollments.push({ id: uid(), student_id: r.student_id, course_id: r.course_id, enrolled_at: new Date().toISOString() })
+        }
+        db.notifications.push({
+          id: uid(), recipient_id: r.student_id, assignment_id: null, deadline_change_id: null, type: 'join_approved',
+          message: `You were accepted into ${c?.name ?? "the course"}`, is_read: false, created_at: now,
+        })
+      }
+      return { data: null, error: null }
+    }
     if (name === 'enroll_by_code') {
       const course = db.courses.find((c) => c.enrollment_code === String(args.p_code).trim().toUpperCase() && !c.archived)
       if (!course) return { data: null, error: { message: 'Invalid enrollment code' } }
-      if (!enrolledIn(course.id)) db.enrollments.push({ id: uid(), student_id: session?.user.id, course_id: course.id })
+      if (!enrolledIn(course.id)) db.enrollments.push({ id: uid(), student_id: session?.user.id, course_id: course.id, enrolled_at: new Date().toISOString() })
       return { data: course.id, error: null }
     }
     if (name === 'change_deadline') {
@@ -247,11 +353,53 @@ export function createDemoClient() {
       return { data: change.id, error: null }
     }
     if (name === 'set_instructor_status') {
-      if (me()?.role !== 'admin') return { data: null, error: { message: 'Only an admin can verify instructors' } }
       const p = db.profiles.find((x) => x.id === args.p_user && x.role === 'instructor')
       if (!p) return { data: null, error: { message: 'That user is not an instructor' } }
+      const mine = me()?.role === 'institution_admin' && me()?.status === 'active' && !!p.institution_id && p.institution_id === me()?.institution_id
+      if (me()?.role !== 'admin' && !mine) return { data: null, error: { message: 'Only an admin can verify instructors' } }
       p.status = args.p_status
       return { data: null, error: null }
+    }
+    if (name === 'lookup_institution') {
+      const i = db.institutions.find((x) => x.code === String(args.p_code ?? '').trim().toUpperCase() && x.status === 'active')
+      return { data: i ? { name: i.name } : null, error: null }
+    }
+    if (name === 'set_institution_status') {
+      if (me()?.role !== 'admin') return { data: null, error: { message: 'Only the platform admin can approve institutions' } }
+      const i = db.institutions.find((x) => x.id === args.p_institution)
+      if (!i) return { data: null, error: { message: 'Institution not found' } }
+      i.status = args.p_status
+      db.profiles.filter((p) => p.institution_id === i.id && p.role === 'institution_admin').forEach((p) => (p.status = args.p_status))
+      return { data: null, error: null }
+    }
+    if (name === 'institution_stats') {
+      const m = me()
+      const inst = m?.role === 'institution_admin' && m.status === 'active' ? db.institutions.find((i) => i.id === m.institution_id) : undefined
+      if (!inst) return { data: null, error: { message: 'Only an institution admin can see these figures' } }
+      const members = db.profiles.filter((p) => p.institution_id === inst.id)
+      const theirs = db.courses.filter((c) => members.some((p) => p.id === c.instructor_id))
+      const ids = new Set(theirs.map((c) => c.id))
+      const count = (rows: Row[], f: (r: Row) => boolean) => rows.filter(f).length
+      return {
+        data: {
+          id: inst.id, name: inst.name, code: inst.code,
+          teachers: count(members, (p) => p.role === 'instructor' && p.status === 'active'),
+          pending: count(members, (p) => p.role === 'instructor' && p.status === 'pending'),
+          students: count(members, (p) => p.role === 'student'),
+          courses: count(theirs, (c) => !c.archived),
+          enrollments: count(db.enrollments, (e) => ids.has(e.course_id)),
+          assignments: count(db.assignments, (a) => ids.has(a.course_id)),
+          course_list: theirs
+            .map((c) => ({
+              id: c.id, name: c.name, course_code: c.course_code, archived: c.archived,
+              instructor: members.find((p) => p.id === c.instructor_id)?.full_name ?? '',
+              students: count(db.enrollments, (e) => e.course_id === c.id),
+              assignments: count(db.assignments, (a) => a.course_id === c.id),
+            }))
+            .sort((x, y) => y.students - x.students),
+        },
+        error: null,
+      }
     }
     if (name === 'admin_stats') {
       if (me()?.role !== 'admin') return { data: null, error: { message: 'Only an admin can see platform statistics' } }
@@ -272,6 +420,16 @@ export function createDemoClient() {
           deadline_changes: db.deadline_changes.length,
           new_users_7d: count(P, (p) => now - new Date(String(p.created_at)).getTime() < 7 * 864e5),
           completed: count(db.assignment_progress, (x) => x.status === 'completed'),
+          institutions: count(db.institutions, (i) => i.status === 'active'),
+          pending_institutions: count(db.institutions, (i) => i.status === 'pending'),
+          institution_list: [...db.institutions]
+            .sort((x, y) => Number(y.status === 'pending') - Number(x.status === 'pending') || String(y.created_at).localeCompare(String(x.created_at)))
+            .map((i) => ({
+              id: i.id, name: i.name, code: i.code, status: i.status, created_at: i.created_at,
+              admins: P.filter((p) => p.institution_id === i.id && p.role === 'institution_admin').map((p) => `${p.full_name} <${p.email}>`).join(', ') || null,
+              teachers: count(P, (p) => p.institution_id === i.id && p.role === 'instructor'),
+              students: count(P, (p) => p.institution_id === i.id && p.role === 'student'),
+            })),
           course_list: db.courses
             .map((c) => ({
               id: c.id, name: c.name, course_code: c.course_code, archived: c.archived,
@@ -388,16 +546,35 @@ export function createDemoClient() {
     },
     signInWithPassword: async ({ email }: { email: string }) => {
       const p = db.profiles.find((x) => x.email === email)
-      if (!p) return { data: null, error: { message: 'Demo users: student@demo.edu or instructor@demo.edu' } }
+      if (!p) return { data: null, error: { message: 'Use one of the test accounts listed below the form.' } }
       setSession({ user: { id: String(p.id) } })
       return { data: { session }, error: null }
     },
-    signUp: async ({ email, options }: { email: string; options?: { data?: { full_name?: string; requested_role?: string } } }) => {
+    signUp: async ({ email, options }: {
+      email: string
+      options?: { data?: { full_name?: string; requested_role?: string; institution_code?: string; institution_name?: string } }
+    }) => {
+      const meta = options?.data ?? {}
+      if (db.profiles.some((p) => p.email === email)) return { data: null, error: { message: 'User already registered' } }
       const id = uid()
-      const instructor = options?.data?.requested_role === 'instructor'
+      const now = new Date().toISOString()
+      let role = meta.requested_role === 'instructor' ? 'instructor' : 'student'
+      let institution: unknown = null
+      if (meta.requested_role === 'institution_admin') {
+        // Registering an institution: it and its admin wait for the platform admin.
+        const name = String(meta.institution_name ?? '').trim()
+        if (name.length < 2) return { data: null, error: { message: 'Database error saving new user' } }
+        institution = uid()
+        db.institutions.push({ id: institution, name, code: uid().slice(-8).toUpperCase(), status: 'pending', created_at: now })
+        role = 'institution_admin'
+      } else if (meta.institution_code) {
+        const i = db.institutions.find((x) => x.code === meta.institution_code?.trim().toUpperCase() && x.status === 'active')
+        if (!i) return { data: null, error: { message: 'Database error saving new user' } }
+        institution = i.id
+      }
       db.profiles.push({
-        id, full_name: options?.data?.full_name ?? '', email, created_at: new Date().toISOString(),
-        role: instructor ? 'instructor' : 'student', status: instructor ? 'pending' : 'active',
+        id, full_name: meta.full_name ?? '', email, created_at: now, role, institution_id: institution,
+        status: role === 'student' ? 'active' : 'pending',
       })
       setSession({ user: { id } })
       return { data: { session }, error: null }

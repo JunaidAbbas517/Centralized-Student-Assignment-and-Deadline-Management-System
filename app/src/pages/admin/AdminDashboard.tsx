@@ -1,10 +1,10 @@
-import { ArrowRight, BookOpen, CalendarClock, CheckCircle2, FileText, GraduationCap, History, Presentation, ShieldCheck, UserPlus, Users, type LucideIcon } from 'lucide-react'
+import { ArrowRight, BookOpen, Building2, CalendarClock, CheckCircle2, FileText, GraduationCap, History, Presentation, ShieldCheck, UserPlus, Users, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
 import { Card, ErrorText, label, Pill, SectionTitle } from '../../components/ui'
 import { formatDay, formatLongDate, greeting } from '../../lib/dates'
 import { LoadingState } from '../Dashboard'
-import { Avatar, InstructorActions, RolePill } from './AdminUsers'
+import { Avatar, InstructorActions, RolePill, SpaceLabel } from './AdminUsers'
 import { useAdminData } from './adminData'
 
 function Tile({ icon: Icon, value, caption, sub, highlight, i }: {
@@ -45,7 +45,9 @@ export default function AdminDashboard() {
 
   if (loading) return <LoadingState />
   const s = stats
-  const pending = people.filter((p) => p.role === 'instructor' && p.status === 'pending')
+  // Individual teachers are verified here; an institution's own admin verifies its teachers.
+  const pending = people.filter((p) => p.role === 'instructor' && p.status === 'pending' && !p.institution_id)
+  const waitingInstitutions = (s?.institution_list ?? []).filter((i) => i.status === 'pending')
   const newest = people.filter((p) => p.id !== profile?.id).slice(0, 6)
 
   return (
@@ -56,8 +58,11 @@ export default function AdminDashboard() {
           {greeting()}, {profile?.full_name || 'Admin'}
         </h1>
         <p className="mt-1.5 text-[15px] text-slate-600">
-          {s && s.pending > 0
-            ? `${s.pending} instructor ${s.pending === 1 ? 'account is' : 'accounts are'} waiting for your verification.`
+          {pending.length + waitingInstitutions.length > 0
+            ? [
+                pending.length ? `${pending.length} individual ${pending.length === 1 ? 'teacher' : 'teachers'}` : '',
+                waitingInstitutions.length ? `${waitingInstitutions.length} ${waitingInstitutions.length === 1 ? 'institution' : 'institutions'}` : '',
+              ].filter(Boolean).join(' and ') + ' waiting for your approval.'
             : 'Everything is verified. Here is how the platform is doing.'}
         </p>
       </div>
@@ -67,14 +72,15 @@ export default function AdminDashboard() {
       {s && (
         <>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <Tile i={1} icon={GraduationCap} value={s.students} caption="Total students" sub={`${s.enrollments} course enrollments`} />
-            <Tile i={2} icon={Presentation} value={s.instructors} caption="Instructors" sub={s.rejected ? `${s.rejected} rejected` : 'Verified and active'} />
-            <Tile i={3} icon={ShieldCheck} value={s.pending} caption="Awaiting verification" sub={s.pending ? 'Review below' : 'Nothing to review'} highlight={s.pending > 0} />
-            <Tile i={4} icon={BookOpen} value={s.courses} caption="Active courses" sub={s.archived_courses ? `${s.archived_courses} archived` : 'None archived'} />
+            <Tile i={1} icon={GraduationCap} value={s.students} caption="Total students" sub={`${s.enrollments} course ${s.enrollments === 1 ? "enrollment" : "enrollments"}`} />
+            <Tile i={2} icon={Presentation} value={s.instructors} caption="Teachers" sub={s.rejected ? `${s.rejected} rejected` : 'Verified and active'} />
+            <Tile i={3} icon={Building2} value={s.institutions} caption="Institutions" sub={s.pending_institutions ? `${s.pending_institutions} waiting for approval` : 'All approved'} highlight={s.pending_institutions > 0} />
+            <Tile i={4} icon={ShieldCheck} value={pending.length} caption="Teachers to verify" sub={pending.length ? 'Individual teachers, below' : 'Nothing to review'} highlight={pending.length > 0} />
           </div>
 
           <Card className="rise mt-4 !p-0 overflow-hidden" style={{ ['--i' as string]: 5 }}>
-            <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-3 lg:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
+            <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-3 min-[1440px]:grid-cols-6">
+              <Mini icon={BookOpen} value={s.courses} caption="Active courses" />
               <Mini icon={FileText} value={s.assignments} caption="Assignments" />
               <Mini icon={CalendarClock} value={s.upcoming} caption="Upcoming" />
               <Mini icon={History} value={s.deadline_changes} caption="Date changes" />
@@ -92,12 +98,30 @@ export default function AdminDashboard() {
           >
             Needs verification
           </SectionTitle>
+          {waitingInstitutions.length > 0 && (
+            <Card className="mb-4 !border-orange-200 !bg-orange-50/50 !p-0 overflow-hidden">
+              <ul>
+                {waitingInstitutions.map((i) => (
+                  <li key={i.id} className="flex items-center gap-3 border-b border-orange-100 px-5 py-3.5 last:border-b-0">
+                    <Building2 size={18} className="shrink-0 text-orange-600" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-semibold text-slate-900">{i.name}</div>
+                      <div className="truncate text-sm text-slate-500">{i.admins}</div>
+                    </div>
+                    <Link to="/institutions" className="inline-flex items-center gap-1 text-sm font-semibold text-orange-800 hover:underline">
+                      Review <ArrowRight size={14} aria-hidden="true" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
           <Card className="!p-0 overflow-hidden">
             {pending.length === 0 ? (
               <div className="flex flex-col items-center px-6 py-10 text-center">
                 <CheckCircle2 size={22} className="text-emerald-500" aria-hidden="true" />
                 <p className="mt-2 text-sm font-semibold text-slate-800">All caught up</p>
-                <p className="text-sm text-slate-500">New instructor sign-ups will appear here.</p>
+                <p className="text-sm text-slate-500">New individual teacher sign-ups will appear here.</p>
               </div>
             ) : (
               <ul>
@@ -136,7 +160,7 @@ export default function AdminDashboard() {
                       <div className="truncate text-sm font-semibold text-slate-900">{p.full_name || p.email}</div>
                       <div className="font-mono text-[11px] text-slate-500">{p.created_at ? formatDay(p.created_at) : ''}</div>
                     </div>
-                    <RolePill p={p} />
+                    <div className="text-right"><RolePill p={p} /><SpaceLabel p={p} /></div>
                   </li>
                 ))}
               </ul>
