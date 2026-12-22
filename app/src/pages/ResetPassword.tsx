@@ -13,7 +13,7 @@ export default function ResetPassword() {
       <div className="rise w-full max-w-[26rem]">
         <div className="mb-8 flex items-center gap-3">
           <BrandMark />
-          <span className="font-display text-lg font-semibold tracking-tight">DeadlineHub</span>
+          <span className="font-display text-lg font-semibold tracking-tight">CourseOne</span>
         </div>
         <Card>
           <h1 className="text-[1.6rem] font-semibold leading-tight tracking-tight">Choose a new password</h1>

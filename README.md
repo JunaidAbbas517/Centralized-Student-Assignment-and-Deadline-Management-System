@@ -1,4 +1,6 @@
-# Student Assignment and Deadline Management System
+# CourseOne: from coursework to insight
+
+Centralized Student Assignment and Deadline Management System.
 
 React + TypeScript + Vite frontend, Supabase (Auth + PostgreSQL + RLS) backend, deployed on GitHub Pages.
 

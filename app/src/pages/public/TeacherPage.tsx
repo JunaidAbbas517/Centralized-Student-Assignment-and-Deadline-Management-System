@@ -19,7 +19,7 @@ export function PublicShell({ page, children }: { page?: PublicTeacherPage | nul
         <div className="mx-auto flex max-w-[75rem] flex-wrap items-center justify-between gap-3 px-5 py-3.5">
           <Link to={page ? `/t/${page.slug}` : '/'} className="flex items-center gap-2.5 text-white">
             <BrandMark size={32} />
-            <span className="font-display text-[15px] font-semibold tracking-tight">DeadlineHub</span>
+            <span className="font-display text-[15px] font-semibold tracking-tight">CourseOne</span>
           </Link>
           <nav className="flex flex-wrap items-center gap-5 text-sm" aria-label="Page">
             {page && (
@@ -48,7 +48,7 @@ export function PublicShell({ page, children }: { page?: PublicTeacherPage | nul
         </div>
       </section>
       <footer className="border-t border-slate-200 py-8 text-center text-xs text-slate-500">
-        Powered by <Link to="/" className="font-semibold text-slate-700 hover:text-slate-900">DeadlineHub</Link> · Deadlines, reminders and changes in one place
+        Powered by <Link to="/" className="font-semibold text-slate-700 hover:text-slate-900">CourseOne</Link> · From coursework to insight
       </footer>
     </div>
   )
@@ -60,7 +60,7 @@ export function PageMessage({ title, text }: { title: string; text: string }) {
       <h1 className="font-display text-3xl font-semibold tracking-tight">{title}</h1>
       <p className="mt-3 text-slate-600">{text}</p>
       <Link to="/" className="mt-6 inline-flex items-center gap-1.5 font-semibold text-indigo-700 hover:text-indigo-800">
-        Go to DeadlineHub <ArrowRight size={16} aria-hidden="true" />
+        Go to CourseOne <ArrowRight size={16} aria-hidden="true" />
       </Link>
     </div>
   )
@@ -132,9 +132,9 @@ export default function TeacherPage() {
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    document.title = page ? `${page.name} · DeadlineHub` : 'DeadlineHub'
+    document.title = page ? `${page.name} · CourseOne` : 'CourseOne'
     return () => {
-      document.title = 'DeadlineHub'
+      document.title = 'CourseOne'
     }
   }, [page])
 
@@ -271,7 +271,7 @@ export default function TeacherPage() {
       {/* Courses */}
       <section id="courses" className="mx-auto max-w-[75rem] scroll-mt-6 px-5 pb-8 pt-14">
         <h2 className="font-display text-[2rem] font-semibold tracking-tight">My courses</h2>
-        <p className="mb-7 mt-1.5 text-slate-600">Pick your course. It joins your DeadlineHub dashboard, next to all your other courses.</p>
+        <p className="mb-7 mt-1.5 text-slate-600">Pick your course. It joins your CourseOne dashboard, next to all your other courses.</p>
         {page.courses.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-500">
             No courses are open for joining right now. Ask your teacher for an enrollment code.

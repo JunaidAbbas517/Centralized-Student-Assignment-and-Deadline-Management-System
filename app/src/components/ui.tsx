@@ -27,7 +27,7 @@ export function ErrorText({ message }: { message: string | null }) {
   return message ? <p role="alert" className="text-sm text-rose-700">{message}</p> : null
 }
 
-/** The DeadlineHub mark: a deadline moved along a dashed arc. */
+/** The CourseOne mark. */
 export function BrandMark({ size = 36 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">

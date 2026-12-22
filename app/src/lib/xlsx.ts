@@ -188,7 +188,7 @@ export function buildXlsx(sheets: Sheet[]): Uint8Array {
     ],
     [
       'docProps/app.xml',
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>DeadlineHub</Application></Properties>',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>CourseOne</Application></Properties>',
     ],
     [
       'xl/workbook.xml',

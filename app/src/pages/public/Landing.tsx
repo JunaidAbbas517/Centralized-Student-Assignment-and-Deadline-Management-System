@@ -13,7 +13,7 @@ import { BrandMark } from '../../components/ui'
 export default function Landing() {
   useReveal()
   useEffect(() => {
-    document.title = 'DeadlineHub · Every deadline in one place'
+    document.title = 'CourseOne · From coursework to insight'
   }, [])
 
   return (
@@ -107,9 +107,9 @@ function Nav() {
   return (
     <header className={`sticky top-0 z-40 transition-[background,box-shadow] ${scrolled || open ? 'bg-white/85 shadow-[0_1px_0_rgba(25,25,39,.06)] backdrop-blur-xl' : ''}`}>
       <div className={`${container} flex h-16 items-center gap-6`}>
-        <button onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} className="flex items-center gap-2.5" aria-label="DeadlineHub, back to top">
+        <button onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} className="flex items-center gap-2.5" aria-label="CourseOne, back to top">
           <BrandMark size={32} />
-          <span className="font-display text-lg font-semibold tracking-tight">DeadlineHub</span>
+          <span className="font-display text-lg font-semibold tracking-tight">CourseOne</span>
         </button>
         <nav className="hidden items-center gap-1 md:flex" aria-label="Sections">
           {NAV.map(([id, label]) => (
@@ -158,12 +158,12 @@ function Hero() {
             <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" /> For teachers, schools, colleges and universities
           </p>
           <h1 className="rise mt-6 text-[2.75rem] font-semibold leading-[1.02] tracking-[-0.04em] sm:text-[3.6rem] xl:text-[4.25rem]" style={{ ['--i' as string]: 1 }}>
-            Every deadline in one place.{' '}
-            <span className="bg-gradient-to-r from-indigo-600 via-indigo-500 to-[#1c97a8] bg-clip-text text-transparent">Every change on the record.</span>
+            From coursework{' '}
+            <span className="bg-gradient-to-r from-indigo-600 via-indigo-500 to-[#1c97a8] bg-clip-text text-transparent">to insight.</span>
           </h1>
           <p className="rise mt-6 max-w-[34rem] text-[18px] leading-relaxed text-slate-600" style={{ ['--i' as string]: 2 }}>
-            DeadlineHub gives every teacher a page students join with one link, assignments with submissions and grading, and
-            deadlines that tell students the moment they move. Nothing gets lost in a group chat again.
+            CourseOne brings courses, students, assignments, submissions and grades together in one place, so teachers and
+            schools see how every student is doing. Every deadline change stays on the record, and nothing gets lost in a group chat again.
           </p>
           <div className="rise mt-8 flex flex-wrap gap-3" style={{ ['--i' as string]: 3 }}>
             <Link to="/register/teacher" className={primary}>Start as a teacher <ArrowRight size={17} /></Link>
@@ -191,7 +191,7 @@ function HeroVisual() {
             <span className="h-2.5 w-2.5 rounded-full bg-[#f0b5a8]" />
             <span className="h-2.5 w-2.5 rounded-full bg-[#f2d58f]" />
             <span className="h-2.5 w-2.5 rounded-full bg-[#a9dbbf]" />
-            <span className="ml-3 truncate rounded-md bg-slate-50 px-2.5 py-0.5 font-mono text-[11px] text-slate-400">deadlinehub · Teacher workspace</span>
+            <span className="ml-3 truncate rounded-md bg-slate-50 px-2.5 py-0.5 font-mono text-[11px] text-slate-400">courseone · Teacher workspace</span>
           </div>
           <div className="space-y-4 p-4 sm:p-5">
             <div className="flex items-center justify-between">
@@ -308,9 +308,9 @@ function Pillars() {
     <section className="py-24 sm:py-28">
       <div className={container}>
         <SectionHead
-          kicker="Why DeadlineHub"
+          kicker="Why CourseOne"
           title={<>Coursework without the chaos</>}
-          sub="Deadlines spread across chats, emails and notice boards get missed. DeadlineHub keeps every course, assignment and date in one place that teachers and students both trust."
+          sub="Deadlines, files and grades spread across chats, emails and notice boards get lost. CourseOne keeps every course, assignment, submission and grade in one place that teachers and students both trust."
         />
         <div className="mt-14 grid gap-5 md:grid-cols-3">
           {items.map(([I, t, d, tone], i) => (
@@ -631,7 +631,7 @@ function FinalCta() {
           <div aria-hidden="true" className="absolute -left-24 -top-24 h-80 w-80 rounded-full bg-[radial-gradient(closest-side,rgba(134,118,228,.45),transparent)]" />
           <div aria-hidden="true" className="absolute -bottom-28 -right-16 h-80 w-80 rounded-full bg-[radial-gradient(closest-side,rgba(28,151,168,.3),transparent)]" />
           <h2 className="relative mx-auto max-w-[40rem] text-[2.2rem] font-semibold leading-[1.08] tracking-[-0.03em] sm:text-[3rem]">
-            Give your students one place for every deadline
+            Give your students one place for every course
           </h2>
           <p className="relative mx-auto mt-4 max-w-[34rem] text-[17px] text-white/65">Set up your page today and share one link with your class.</p>
           <div className="relative mt-9 flex flex-wrap justify-center gap-3">
@@ -654,8 +654,8 @@ function Footer() {
       <div className={`${container} flex flex-col gap-6 py-10 sm:flex-row sm:items-center sm:justify-between`}>
         <div className="flex items-center gap-2.5">
           <BrandMark size={28} />
-          <span className="font-display font-semibold tracking-tight">DeadlineHub</span>
-          <span className="ml-2 text-sm text-slate-500">Every deadline in one place.</span>
+          <span className="font-display font-semibold tracking-tight">CourseOne</span>
+          <span className="ml-2 text-sm text-slate-500">From coursework to insight.</span>
         </div>
         <nav className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-600" aria-label="Footer">
           {NAV.map(([id, label]) => (
@@ -665,7 +665,7 @@ function Footer() {
           <Link to="/login" className="hover:text-slate-900">Log in</Link>
         </nav>
       </div>
-      <p className={`${container} pb-8 text-xs text-slate-400`}>© {new Date().getFullYear()} DeadlineHub · Intelligent Software Engineering course project</p>
+      <p className={`${container} pb-8 text-xs text-slate-400`}>© {new Date().getFullYear()} CourseOne · Intelligent Software Engineering course project</p>
     </footer>
   )
 }

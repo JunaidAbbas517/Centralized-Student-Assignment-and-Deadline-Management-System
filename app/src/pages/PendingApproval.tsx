@@ -27,16 +27,16 @@ export default function PendingApproval() {
 
   // Who approves this account: the platform for institutions and individual teachers,
   // the institution's own admin for its teachers.
-  const approver = isInstitutionAdmin || !profile?.institution_id ? 'The DeadlineHub team' : `An admin of ${institution ?? 'your institution'}`
+  const approver = isInstitutionAdmin || !profile?.institution_id ? 'The CourseOne team' : `An admin of ${institution ?? 'your institution'}`
   const title = rejected
     ? isInstitutionAdmin ? 'Your institution was not approved' : 'Teacher access was not approved'
     : isInstitutionAdmin ? 'Your institution is being reviewed' : 'Waiting for approval'
   const body = rejected
     ? isInstitutionAdmin
-      ? `${institution ?? 'This institution'} was not approved. Contact the DeadlineHub team if you think this is a mistake.`
+      ? `${institution ?? 'This institution'} was not approved. Contact the CourseOne team if you think this is a mistake.`
       : `${approver} reviewed your teacher account and did not approve it. Contact them if you think this is a mistake.`
     : isInstitutionAdmin
-      ? `Thanks, ${profile?.full_name || 'there'}. ${institution ?? 'Your institution'} is registered. The DeadlineHub team reviews new institutions before they go live; you get your institution code as soon as it is approved.`
+      ? `Thanks, ${profile?.full_name || 'there'}. ${institution ?? 'Your institution'} is registered. The CourseOne team reviews new institutions before they go live; you get your institution code as soon as it is approved.`
       : `Thanks, ${profile?.full_name || 'there'}. Your teacher account is set up. ${approver} needs to verify it before you can create courses and publish assignments.`
   const after = isInstitutionAdmin
     ? ['Share your institution code with your teachers and students.', 'Verify the teachers who sign up with it.', 'See every course and student of your institution in one place.']
@@ -54,7 +54,7 @@ export default function PendingApproval() {
       <div className="rise w-full max-w-[28rem]">
         <div className="mb-8 flex items-center gap-3">
           <BrandMark />
-          <span className="font-display text-lg font-semibold tracking-tight">DeadlineHub</span>
+          <span className="font-display text-lg font-semibold tracking-tight">CourseOne</span>
         </div>
         <Card>
           <div className={`flex h-11 w-11 items-center justify-center rounded-2xl ${rejected ? 'bg-rose-50 text-rose-600' : 'bg-indigo-50 text-indigo-600'}`}>

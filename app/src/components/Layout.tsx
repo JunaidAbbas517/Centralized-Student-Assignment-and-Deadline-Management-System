@@ -148,7 +148,7 @@ export default function Layout() {
         <div className="flex items-center gap-3 px-2">
           <BrandMark />
           <div>
-            <div className="font-display text-[17px] font-semibold leading-tight tracking-tight">DeadlineHub</div>
+            <div className="font-display text-[17px] font-semibold leading-tight tracking-tight">CourseOne</div>
             <div className="truncate text-xs text-slate-500">{workspace}</div>
           </div>
         </div>
@@ -219,7 +219,7 @@ export default function Layout() {
         <div className="mx-auto flex max-w-[76rem] items-center gap-2.5 px-4 pt-3 sm:px-6 md:px-10">
           <BrandMark size={30} />
           <div className="min-w-0">
-            <div className="font-display font-semibold leading-tight tracking-tight">DeadlineHub</div>
+            <div className="font-display font-semibold leading-tight tracking-tight">CourseOne</div>
             <div className="hidden truncate text-xs text-slate-500 sm:block">{workspace}</div>
           </div>
           <NavLink

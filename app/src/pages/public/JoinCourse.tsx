@@ -109,7 +109,7 @@ function AuthPanel({ page, course, onAuthed }: { page: PublicTeacherPage; course
         {mode === 'signup' ? 'Create your student account' : 'Log in to join'}
       </h2>
       <p className="mt-1 text-sm text-slate-500">
-        {mode === 'signup' ? 'Free, and takes less than a minute.' : 'Use the account you already have on DeadlineHub.'}
+        {mode === 'signup' ? 'Free, and takes less than a minute.' : 'Use the account you already have on CourseOne.'}
       </p>
       <form onSubmit={submit} className="mt-6 space-y-4">
         {mode === 'signup' && (

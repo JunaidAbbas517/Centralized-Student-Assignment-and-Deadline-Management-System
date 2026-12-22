@@ -255,17 +255,17 @@ export default function Login() {
       <section className="relative hidden overflow-hidden bg-[#191927] p-12 text-white lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:self-start xl:p-16 2xl:px-24">
         <div aria-hidden="true" className="absolute -right-40 -top-40 h-[34rem] w-[34rem] rounded-full bg-[radial-gradient(closest-side,rgba(134,118,228,.35),transparent)]" />
         <div aria-hidden="true" className="absolute -bottom-48 -left-24 h-[30rem] w-[30rem] rounded-full bg-[radial-gradient(closest-side,rgba(28,151,168,.18),transparent)]" />
-        <Link to="/" className="relative flex w-full items-center gap-3 2xl:mx-auto 2xl:max-w-2xl" aria-label="DeadlineHub home">
+        <Link to="/" className="relative flex w-full items-center gap-3 2xl:mx-auto 2xl:max-w-2xl" aria-label="CourseOne home">
           <BrandMark />
-          <span className="font-display text-lg font-semibold tracking-tight">DeadlineHub</span>
+          <span className="font-display text-lg font-semibold tracking-tight">CourseOne</span>
         </Link>
         <div className="relative my-auto w-full max-w-lg py-8 2xl:mx-auto 2xl:max-w-2xl">
           <p className="rise font-mono text-[11px] uppercase tracking-[0.12em] text-indigo-300">For individual teachers and institutions</p>
           <h1 className="rise mt-4 text-[2.6rem] font-semibold leading-[1.02] tracking-[-0.035em] xl:text-[3.1rem] 2xl:text-[4rem]" style={{ ['--i' as string]: 1 }}>
-            Every deadline in one place. Every change on the record.
+            From coursework to insight.
           </h1>
           <p className="rise mt-5 max-w-[46ch] text-[15px] leading-relaxed text-slate-300 2xl:text-lg" style={{ ['--i' as string]: 2 }}>
-            Instructors publish once. When a date moves, every enrolled student sees the new one, and the old one stays in the history.
+            Courses, students, assignments and grades in one place. When a date moves, every enrolled student sees the new one, and the old one stays on the record.
           </p>
           <div className="rise mt-10 rounded-2xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur [@media(max-height:760px)]:hidden" style={{ ['--i' as string]: 3 }}>
             <div className="mb-2 flex justify-between font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">
@@ -281,9 +281,9 @@ export default function Login() {
       {/* Form */}
       <section className="flex items-center justify-center px-5 py-12 sm:px-8">
         <div className="rise w-full max-w-[25rem] 2xl:max-w-[28rem]">
-          <Link to="/" className="mb-8 flex w-fit items-center gap-3 lg:hidden" aria-label="DeadlineHub home">
+          <Link to="/" className="mb-8 flex w-fit items-center gap-3 lg:hidden" aria-label="CourseOne home">
             <BrandMark />
-            <span className="font-display text-lg font-semibold tracking-tight">DeadlineHub</span>
+            <span className="font-display text-lg font-semibold tracking-tight">CourseOne</span>
           </Link>
           <h2 className="text-[1.9rem] font-semibold leading-tight tracking-tight">
             {mode === 'signup' && space === 'admin' ? 'Register your institution' : TITLE[mode]}
